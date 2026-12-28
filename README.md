@@ -44,6 +44,8 @@ This server therefore:
   `/en/search-car/electric/`, `/en/search-car/volvo/offers/`,
   `/en/search-car/volvo/offers/electric/`, plus `?page=N` pagination;
 - fetches detail pages `/nl/auto/<make>/<model>/<slug>/<id>`;
+- fetches `sitemap-search.xml` (about once a week) to know which brand
+  slugs exist;
 - applies **all** price, year, mileage and model filters locally;
 - refuses any URL matching a disallowed pattern (guard in `fetch.py`);
 - waits **10 s between requests** to www.cardoen.be (2 s to
@@ -51,7 +53,7 @@ This server therefore:
   across processes via a lock file, so several clients on one machine share
   the same budget;
 - caches parsed results on disk: listing pages 1 h, detail pages 1 day,
-  showrooms 7 days (`~/.cache/cardoen-mcp`, override with
+  showrooms and the brand list from the sitemap 7 days (`~/.cache/cardoen-mcp`, override with
   `CARDOEN_MCP_CACHE_DIR`).
 
 Consequence: a cold search costs ~10 s per 24 cars. All electric cars
@@ -85,10 +87,14 @@ uv run python scripts/smoke.py --detail --showrooms  # live, over stdio
   That list is often incomplete (e.g. a Volvo EX30 or Hyundai IONIQ 5 with a
   standard heat pump may not list it). `false` means "not listed", not
   "absent". ([#2](https://github.com/gjoris/cardoen-mcp/issues/2))
-- **Make slugs** are derived from the name (`Alfa Romeo` -> `alfa-romeo`). If
-  Cardoen uses a different slug, the brand page 404s and the search returns
-  no cars. With `fuel` given, the server falls back to the fuel listing and
-  filters the make locally. ([#3](https://github.com/gjoris/cardoen-mcp/issues/3))
+- **Make names** are matched against the brand slugs in
+  `sitemap-search.xml` (cached 7 days): `Mercedes` -> `mercedes-benz`,
+  `VW` -> `volkswagen`, `Citroën` -> `citroen`. An unknown make returns no
+  cars, a note with suggestions and `makes_in_stock`. If the sitemap is
+  unreachable, the slug is guessed from the name as before. A make without
+  stock for the given `fuel` (brand page 404) falls back to the fuel listing,
+  and the response says so. A stale sitemap can briefly hide a brand that
+  just came into stock.
 - **Paging while stock changes** can skip or repeat a car; results are
   de-duplicated by id but a car may be missed until the cache expires. ([#4](https://github.com/gjoris/cardoen-mcp/issues/4))
 - **Showroom list** is taken from the showroom links in the cardoen.be
