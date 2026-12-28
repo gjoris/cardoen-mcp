@@ -7,35 +7,7 @@ from cardoen_mcp.fetch import FetchError, check_allowed
 from cardoen_mcp.server import apply_filters, list_url
 
 
-def devalue(obj):
-    """Minimal devalue encoder, enough to build synthetic Nuxt payloads."""
-    out: list = []
-
-    def enc(v):
-        i = len(out)
-        out.append(None)
-        if isinstance(v, dict):
-            out[i] = {k: enc(x) for k, x in v.items()}
-        elif isinstance(v, list):
-            out[i] = [enc(x) for x in v]
-        else:
-            out[i] = v
-        return i
-
-    root = len(out)
-    out.append(["ShallowReactive", 1])
-    enc({"data": obj, "state": {}})
-    assert root == 0
-    return out
-
-
-def page(data, extra=""):
-    payload = json.dumps(devalue(data))
-    return (
-        "<html><head>"
-        f'<script type="application/json" data-nuxt-data="nuxt-app" id="__NUXT_DATA__">{payload}</script>'
-        f"</head><body>{extra}</body></html>"
-    )
+from helpers import page  # noqa: E402
 
 
 CAR = {
