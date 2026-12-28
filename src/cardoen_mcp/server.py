@@ -220,10 +220,13 @@ def apply_filters(
     year_min: int | None,
     km_max: int | None,
     include_sold: bool = False,
+    include_reserved: bool = False,
 ) -> list[dict[str, Any]]:
     out = []
     for v in vehicles:
         if not include_sold and v["availability"] == "sold":
+            continue
+        if not include_reserved and v["availability"] == "reserved":
             continue
         if make and _norm(v["make"]) != _norm(make):
             continue
@@ -257,6 +260,7 @@ async def search_cars(
     km_max: int | None = None,
     sort: Literal["price", "km", "year_desc"] = "price",
     include_sold: bool = False,
+    include_reserved: bool = False,
     max_pages: int = 10,
     allow_full_scan: bool = False,
 ) -> dict[str, Any]:
@@ -266,8 +270,9 @@ async def search_cars(
     the brands in Cardoen's sitemap; fetches only that brand's listing; an
     unknown make returns no cars plus suggestions). model: substring of the model name, e.g. "ex30",
     "ioniq 5". fuel: fetches only that fuel's listing. price in EUR incl. VAT;
-    year_min = first-registration year. Cars already marked sold are skipped
-    unless include_sold=true. max_pages caps how many 24-car pages
+    year_min = first-registration year. Cars marked sold or reserved are
+    skipped unless include_sold / include_reserved is true; every car keeps
+    its availability field. max_pages caps how many 24-car pages
     are fetched (10 s each on a cold cache). Without make or fuel the whole
     stock (~35 pages, ~6 min cold) is needed: that only runs with
     allow_full_scan=true (max_pages is then ignored); otherwise you get an
@@ -341,6 +346,7 @@ async def search_cars(
         year_min=year_min,
         km_max=km_max,
         include_sold=include_sold,
+        include_reserved=include_reserved,
     )
     if sort == "year_desc":
         hits.sort(key=lambda v: v["first_registration"] or "", reverse=True)
