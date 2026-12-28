@@ -1,0 +1,28 @@
+[project]
+name = "cardoen-mcp"
+version = "0.1.0"
+description = "Read-only MCP server for the used-car stock of Cardoen (cardoen.be)"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.29.0",
+    "mcp>=2.4",
+]
+
+[project.scripts]
+cardoen-mcp = "cardoen_mcp.server:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[build-system]
+requires = ["uv_build>=0.9.5,<0.10.0"]
+build-backend = "uv_build"
