@@ -231,7 +231,7 @@ async def test_search_cars_resolves_make(monkeypatch):
 
     async def fake_listing(url, max_pages, ctx=None):
         seen.append(url)
-        return [parse.summarize(dict(CAR, makerName="Mercedes-Benz"))], 1, 1
+        return server.Scan([parse.summarize(dict(CAR, makerName="Mercedes-Benz"))], 1, 1, 1)
 
     monkeypatch.setattr(server, "brand_index", fake_index)
     monkeypatch.setattr(server, "fetch_listing", fake_listing)
@@ -256,7 +256,7 @@ async def test_search_cars_falls_back_without_sitemap(monkeypatch):
 
     async def fake_listing(url, max_pages, ctx=None):
         seen.append(url)
-        return [], 0, 0
+        return server.Scan()
 
     monkeypatch.setattr(server, "brand_index", no_index)
     monkeypatch.setattr(server, "fetch_listing", fake_listing)

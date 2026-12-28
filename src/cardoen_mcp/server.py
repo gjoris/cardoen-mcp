@@ -5,6 +5,9 @@ from __future__ import annotations
 import logging
 import math
 import re
+import time
+from collections import Counter
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from mcp.server.mcpserver import Context, MCPServer
@@ -22,6 +25,8 @@ SHOWROOM_TTL = 7 * 86400
 SITEMAP_TTL = 7 * 86400
 SITEMAP_URL = "https://www.cardoen.be/sitemap-search.xml"
 PAGE_SIZE = 24
+# Max pages fetched again when pages disagree on the stock count (10 s each).
+REFETCH_BUDGET = 5
 
 Fuel = Literal[
     "electric",
@@ -80,40 +85,105 @@ def list_url(make: str | None, fuel: str | None) -> str:
 
 def _parse_list(_final: str, html: str) -> dict[str, Any]:
     count, vehicles = parse.parse_search_page(html)
-    return {"count": count, "vehicles": [parse.summarize(v) for v in vehicles]}
+    return {
+        "count": count,
+        "vehicles": [parse.summarize(v) for v in vehicles],
+        "fetched_at": time.time(),
+    }
 
 
-async def fetch_listing(
-    url: str, max_pages: int, ctx: Context | None = None
-) -> tuple[list[dict[str, Any]], int, int]:
-    """Return (vehicles, total count reported by site, pages fetched)."""
+def page_url(url: str, p: int) -> str:
+    return url if p == 1 else f"{url}?page={p}"
+
+
+def pages_for(count: int) -> int:
+    return max(1, math.ceil(count / PAGE_SIZE))
+
+
+@dataclass
+class Scan:
+    vehicles: list[dict[str, Any]] = field(default_factory=list)
+    total: int = 0  # count reported by the freshest page
+    pages_total: int = 0
+    pages_fetched: int = 0
+    consistent: bool = True  # all pages agreed on the stock count
+    refetched: list[int] = field(default_factory=list)
+
+
+async def fetch_listing(url: str, max_pages: int, ctx: Context | None = None) -> Scan:
+    """Fetch up to max_pages pages of a listing and check they belong together.
+
+    Every page reports the total stock count. Pages taken from the cache at
+    different ages, or stock that changes while paging (10 s per page), make
+    those counts disagree, which means a car may be skipped at a page
+    boundary. The most common count is taken as the reference; up to
+    REFETCH_BUDGET pages that differ (oldest first) are fetched again once.
+    If pages still disagree the scan is marked inconsistent.
+    """
     f = fetcher()
     try:
         first = await f.cached(url, LIST_TTL, _parse_list)
     except NotFound:
-        return [], 0, 0
-    total = first["count"]
-    pages = max(1, math.ceil(total / PAGE_SIZE))
-    n = min(pages, max_pages)
-    vehicles = list(first["vehicles"])
+        return Scan()
+    n = min(pages_for(first["count"]), max_pages)
+    results: dict[int, dict[str, Any]] = {1: first}
+    truncated = False
     for p in range(2, n + 1):
         if ctx is not None:
             await ctx.report_progress(p - 1, n, f"page {p}/{n} (10 s between requests)")
         try:
-            page = await f.cached(f"{url}?page={p}", LIST_TTL, _parse_list)
+            results[p] = await f.cached(page_url(url, p), LIST_TTL, _parse_list)
         except NotFound:
+            truncated = True  # stock shrank since page 1
             break
-        vehicles.extend(page["vehicles"])
-    # The listing can shift while paging; de-duplicate by id.
+
+    def reference() -> int:
+        counts = Counter(r["count"] for r in results.values())
+        best = max(counts.values())
+        tied = {c for c, k in counts.items() if k == best}
+        # On a tie, trust the most recently fetched page.
+        newest = max(
+            (r for r in results.values() if r["count"] in tied),
+            key=lambda r: r.get("fetched_at") or 0,
+        )
+        return newest["count"]
+
+    refetched: list[int] = []
+    if len({r["count"] for r in results.values()}) > 1:
+        ref = reference()
+        stale = sorted(
+            (p for p, r in results.items() if r["count"] != ref),
+            key=lambda p: results[p].get("fetched_at") or 0,
+        )[:REFETCH_BUDGET]
+        for p in sorted(stale):
+            try:
+                results[p] = await f.cached(page_url(url, p), LIST_TTL, _parse_list, force=True)
+            except NotFound:
+                del results[p]
+                truncated = True
+            refetched.append(p)
+    consistent = not truncated and len({r["count"] for r in results.values()}) <= 1
+
     seen: set[str] = set()
     unique = []
-    for v in vehicles:
-        if v["id"] not in seen:
-            seen.add(v["id"])
-            unique.append(v)
-            # Remember the canonical detail URL so get_car avoids a redirect.
-            f.cache_put(f"idx:{v['id']}", v["url"])
-    return unique, total, n
+    for p in sorted(results):
+        for v in results[p]["vehicles"]:
+            if v["id"] not in seen:
+                seen.add(v["id"])
+                unique.append(v)
+                # Remember the canonical detail URL so get_car avoids a redirect.
+                f.cache_put(f"idx:{v['id']}", v["url"])
+    total = reference() if results else 0
+    return Scan(unique, total, pages_for(total), len(results), consistent, refetched)
+
+
+def full_scan_estimate(url: str) -> tuple[int, int]:
+    """(pages, seconds) a full scan of url would take with the current cache."""
+    f = fetcher()
+    first = f.cache_get(url, LIST_TTL) or f.cache_get(url, float("inf"))
+    pages = pages_for(first["count"]) if first else 35
+    cold = sum(1 for p in range(1, pages + 1) if f.cache_get(page_url(url, p), LIST_TTL) is None)
+    return pages, cold * 10
 
 
 def _norm(s: str | None) -> str:
@@ -184,6 +254,7 @@ async def search_cars(
     sort: Literal["price", "km", "year_desc"] = "price",
     include_sold: bool = False,
     max_pages: int = 10,
+    allow_full_scan: bool = False,
 ) -> dict[str, Any]:
     """Search the Cardoen stock. Filters are applied locally.
 
@@ -194,7 +265,11 @@ async def search_cars(
     year_min = first-registration year. Cars already marked sold are skipped
     unless include_sold=true. max_pages caps how many 24-car pages
     are fetched (10 s each on a cold cache). Without make or fuel the whole
-    stock (~35 pages) is needed, so give at least one of them.
+    stock (~35 pages, ~6 min cold) is needed: that only runs with
+    allow_full_scan=true (max_pages is then ignored); otherwise you get an
+    estimate. Pages are cached, so an interrupted scan resumes where it
+    stopped. consistent=false means the stock changed while paging and a car
+    may be missing; retry later.
     """
     if not 1 <= max_pages <= 50:
         raise ToolError("max_pages must be between 1 and 50")
@@ -223,18 +298,37 @@ async def search_cars(
             make_slug = resolved
     url = list_url(make_slug, fuel)
     note = None
+    if not make_slug and not fuel:
+        pages, seconds = full_scan_estimate(url)
+        if not allow_full_scan and seconds > 60:
+            return {
+                "source": url,
+                "listing_total": None,
+                "listing_scanned": 0,
+                "complete": False,
+                "consistent": True,
+                "estimated_seconds": seconds,
+                "note": (
+                    f"Searching the whole stock needs ~{pages} pages, about "
+                    f"{round(seconds / 60)} min with the current cache (10 s per "
+                    "page). Give make and/or fuel, or set allow_full_scan=true."
+                ),
+                "matches": 0,
+                "cars": [],
+            }
+        max_pages = 60
     try:
-        vehicles, total, fetched = await fetch_listing(url, max_pages, ctx)
-        if total == 0 and make_slug and fuel:
+        scan = await fetch_listing(url, max_pages, ctx)
+        if scan.total == 0 and make_slug and fuel:
             # Unknown brand slug (404): fall back to the fuel listing and
             # filter the make locally.
             url = list_url(None, fuel)
             note = f"No {fuel} listing for {make_slug}; searched the {fuel} listing instead."
-            vehicles, total, fetched = await fetch_listing(url, max_pages, ctx)
+            scan = await fetch_listing(url, max_pages, ctx)
     except (FetchError, parse.ParseError) as e:
         raise ToolError(str(e)) from e
     hits = apply_filters(
-        vehicles,
+        scan.vehicles,
         make=make_slug,
         model=model,
         fuel=fuel,
@@ -249,15 +343,25 @@ async def search_cars(
     else:
         field = "price_eur" if sort == "price" else "mileage_km"
         hits.sort(key=lambda v: (v[field] is None, v[field] or 0))
-    complete = len(vehicles) >= total
+    complete = scan.pages_fetched >= scan.pages_total
+    if not complete:
+        note = (
+            f"Only {scan.pages_fetched} of {scan.pages_total} page(s) scanned; "
+            "raise max_pages or narrow with make/fuel."
+        )
+    elif not scan.consistent:
+        note = (
+            "Stock changed while paging; a car may be missing. Retry later."
+            + (f" {note}" if note else "")
+        )
     return {
         "source": url,
-        "listing_total": total,
-        "listing_scanned": len(vehicles),
+        "listing_total": scan.total,
+        "listing_scanned": len(scan.vehicles),
         "complete": complete,
-        "note": note if complete else (
-            f"Only {fetched} page(s) scanned; raise max_pages or narrow with make/fuel."
-        ),
+        "consistent": scan.consistent,
+        "refetched_pages": scan.refetched,
+        "note": note,
         "matches": len(hits),
         "cars": hits,
     }
