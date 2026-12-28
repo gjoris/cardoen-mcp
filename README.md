@@ -78,9 +78,14 @@ browser string with no personal data.
 ## Development
 
 ```bash
-uv run pytest                                      # offline unit tests
-uv run python scripts/smoke.py --detail --showrooms  # live, over stdio
+uv run pytest --cov                                  # offline: unit + BDD, 100 % line and branch coverage
+uv run python scripts/smoke.py --detail --showrooms  # live, over stdio (hits cardoen.be)
 ```
+
+Behaviour is specified as Gherkin scenarios in [`tests/features/`](tests/features/)
+(run by `pytest-bdd` against a fake cardoen.be), next to unit tests. The test
+suite never touches the network, and CI fails below 100 % line and branch
+coverage. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Fragile parts
 
