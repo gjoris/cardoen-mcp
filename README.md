@@ -1,5 +1,12 @@
 # cardoen-mcp
 
+[![CI](https://github.com/gjoris/cardoen-mcp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gjoris/cardoen-mcp/actions/workflows/ci.yml?query=branch%3Amain)
+[![Live smoke test](https://github.com/gjoris/cardoen-mcp/actions/workflows/smoke.yml/badge.svg)](https://github.com/gjoris/cardoen-mcp/actions/workflows/smoke.yml)
+[![Coverage: 100%](https://img.shields.io/badge/coverage-100%25-brightgreen)](https://github.com/gjoris/cardoen-mcp/blob/main/CONTRIBUTING.md#workflow-tdd-and-bdd)
+[![Release](https://img.shields.io/github/v/release/gjoris/cardoen-mcp)](https://github.com/gjoris/cardoen-mcp/releases/latest)
+[![License: MIT](https://img.shields.io/github/license/gjoris/cardoen-mcp)](https://github.com/gjoris/cardoen-mcp/blob/main/LICENSE)
+[![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue)](https://github.com/gjoris/cardoen-mcp/blob/main/pyproject.toml)
+
 A read-only [MCP](https://modelcontextprotocol.io) server (stdio) for the
 used and nearly-new car stock of [Cardoen](https://www.cardoen.be), a Belgian
 used-car group with 16 showrooms. Built with the official
