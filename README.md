@@ -11,7 +11,7 @@ Unofficial. Not affiliated with Cardoen or Aramis Group.
 
 | Tool | What it does |
 |------|--------------|
-| `search_cars` | Search the stock. Filters (applied **locally**): `make`, `model`, `fuel`, `price_min`/`price_max` (EUR incl. VAT), `year_min` (first registration), `km_max`, `include_sold`, `sort` (`price`, `km`, `year_desc`), `max_pages`, `allow_full_scan`. |
+| `search_cars` | Search the stock. Filters (applied **locally**): `make`, `model`, `fuel`, `price_min`/`price_max` (EUR incl. VAT), `year_min` (first registration), `km_max`, `include_sold`, `include_reserved` (both default `false`), `sort` (`price`, `km`, `year_desc`), `max_pages`, `allow_full_scan`. |
 | `get_car` | One car by id: battery capacity (kWh), battery state of health (SoH %), full equipment list, and tri-state flags `heat_pump`, `tow_hitch`, `camera_360` (`true`/`false`/`null` = unknown) with the matching equipment line as evidence. |
 | `list_showrooms` | The showrooms with address, phone and coordinates. Pass `lat`/`lon` to sort by straight-line distance. |
 
