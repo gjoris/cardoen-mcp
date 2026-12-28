@@ -1,0 +1,99 @@
+# cardoen-mcp
+
+A read-only [MCP](https://modelcontextprotocol.io) server (stdio) for the
+used and nearly-new car stock of [Cardoen](https://www.cardoen.be), a Belgian
+used-car group with 16 showrooms. Built with the official
+[MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk).
+
+Unofficial. Not affiliated with Cardoen or Aramis Group.
+
+## Tools
+
+| Tool | What it does |
+|------|--------------|
+| `search_cars` | Search the stock. Filters (applied **locally**): `make`, `model`, `fuel`, `price_min`/`price_max` (EUR incl. VAT), `year_min` (first registration), `km_max`, `include_sold`, `sort` (`price`, `km`, `year_desc`), `max_pages`. |
+| `get_car` | One car by id: battery capacity (kWh), battery state of health (SoH %), full equipment list, and flags `heat_pump`, `tow_hitch`, `camera_360`. |
+| `list_showrooms` | The showrooms with address, phone and coordinates. Pass `lat`/`lon` to sort by straight-line distance. |
+
+Cars are not tied to a showroom: Cardoen sells centrally ("delivery within
+14 days") and lets you pick any showroom for pick-up.
+
+## Install
+
+Requires [uv](https://docs.astral.sh/uv/).
+
+```bash
+git clone <this repo> cardoen-mcp
+cd cardoen-mcp
+uv sync
+claude mcp add --scope user cardoen -- uv run --directory "$PWD" cardoen-mcp
+```
+
+For other clients, run `uv run --directory /path/to/cardoen-mcp cardoen-mcp`
+as a stdio server.
+
+## Respecting robots.txt
+
+`https://www.cardoen.be/robots.txt` sets `Crawl-delay: 10` and disallows
+search URLs with filter parameters such as `fuelTypes`, `mileage`,
+`pricesTotal`, `years[min]`, `orderBy`, `text`, `colors`, `vehicleId`, etc.
+This server therefore:
+
+- only fetches the plain listing pages that appear in Cardoen's own
+  `sitemap-search.xml` (path segments only), e.g.
+  `/en/search-car/electric/`, `/en/search-car/volvo/offers/`,
+  `/en/search-car/volvo/offers/electric/`, plus `?page=N` pagination;
+- fetches detail pages `/nl/auto/<make>/<model>/<slug>/<id>`;
+- applies **all** price, year, mileage and model filters locally;
+- refuses any URL matching a disallowed pattern (guard in `fetch.py`);
+- waits **10 s between requests** to www.cardoen.be (2 s to
+  showrooms.cardoen.be, which sets no crawl delay). The delay is enforced
+  across processes via a lock file, so several clients on one machine share
+  the same budget;
+- caches parsed results on disk: listing pages 1 h, detail pages 1 day,
+  showrooms 7 days (`~/.cache/cardoen-mcp`, override with
+  `CARDOEN_MCP_CACHE_DIR`).
+
+Consequence: a cold search costs ~10 s per 24 cars. All electric cars
+(~4 pages) take ~30 s; the whole stock (~35 pages) takes ~6 min, which is why
+`max_pages` defaults to 10 and the response reports `complete: false` when
+truncated. Pass `make` and/or `fuel` to keep searches fast.
+
+## Security
+
+Downloaded pages are untrusted. They are parsed with `json.loads` (the Nuxt
+`__NUXT_DATA__` payload and JSON-LD blocks) and walked as plain data; nothing
+is evaluated. Only `https://www.cardoen.be` and `https://showrooms.cardoen.be`
+are ever requested. Raw HTML is not stored. The User-Agent is a generic
+browser string with no personal data.
+
+## Development
+
+```bash
+uv run pytest                                      # offline unit tests
+uv run python scripts/smoke.py --detail --showrooms  # live, over stdio
+```
+
+## Fragile parts
+
+- **Nuxt payload layout.** Data comes from the `__NUXT_DATA__` script
+  (devalue format) under keys starting with `srp-search:` and
+  `vdp-vehicle:`. A frontend change breaks parsing; the tools then return a
+  clear error instead of wrong data.
+- **Equipment flags are keyword matches** (`warmtepomp`/`heat pump`,
+  `trekhaak`/`tow`, `360`/`surround view`) on Cardoen's Dutch equipment list.
+  That list is often incomplete (e.g. a Volvo EX30 or Hyundai IONIQ 5 with a
+  standard heat pump may not list it). `false` means "not listed", not
+  "absent".
+- **Make slugs** are derived from the name (`Alfa Romeo` -> `alfa-romeo`). If
+  Cardoen uses a different slug, the brand page 404s and the search returns
+  no cars. With `fuel` given, the server falls back to the fuel listing and
+  filters the make locally.
+- **Paging while stock changes** can skip or repeat a car; results are
+  de-duplicated by id but a car may be missed until the cache expires.
+- **Showroom list** is taken from the showroom links in the cardoen.be
+  footer and the JSON-LD on each showroom page.
+
+## License
+
+MIT
