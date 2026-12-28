@@ -6,6 +6,7 @@ import logging
 import math
 import re
 import time
+from importlib.metadata import version
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -55,6 +56,7 @@ _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 
 mcp = MCPServer(
     name="cardoen",
+    version=version("cardoen-mcp"),
     instructions=(
         "Read-only access to the used and nearly-new car stock of Cardoen "
         "(cardoen.be, Belgium). Cardoen sells centrally: cars have no fixed "

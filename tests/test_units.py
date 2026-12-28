@@ -242,3 +242,9 @@ def test_fetcher_is_created_once():
 
 def test_fetch_error_is_a_runtime_error():
     assert issubclass(FetchError, RuntimeError)
+
+
+def test_server_reports_package_version():
+    from importlib.metadata import version
+
+    assert server.mcp.version == version("cardoen-mcp") != ""
