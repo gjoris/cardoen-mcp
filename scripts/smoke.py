@@ -65,6 +65,8 @@ rpc("notifications/initialized", notify=True)
 print("tools:", [t["name"] for t in rpc("tools/list")["tools"]])
 
 r = call("search_cars", {"fuel": "electric", "price_min": 18000, "price_max": 35000, "year_min": 2023})
+if r.get("degraded") or not r["listing_total"]:
+    raise SystemExit(f"listing parsing degraded or empty: {r.get('note')}")
 print(f"listing_total={r['listing_total']} scanned={r['listing_scanned']} complete={r['complete']} matches={r['matches']}")
 for c in r["cars"]:
     print(f"  {c['id']}  €{c['price_eur']:>6}  {c['year']}  {c['mileage_km']:>6} km  {c['make']} {c['model']} - {c['version']}")
@@ -74,6 +76,8 @@ if "--detail" in sys.argv:
     d = call("get_car", {"car_id": ex30["id"]})
     print(json.dumps({k: d[k] for k in ("make", "model", "battery_kwh", "battery_soh_percent", "flags", "url")}, ensure_ascii=False))
     print("equipment items:", len(d["equipment"]))
+    if not d["equipment"] or d["price_eur"] is None:
+        raise SystemExit("detail page parsed without equipment or price")
 
 if "--showrooms" in sys.argv:
     s = call("list_showrooms", {"lat": 51.117, "lon": 4.659})
