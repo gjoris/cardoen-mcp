@@ -148,3 +148,10 @@ async def test_404_is_cached(fake):
     assert (await server.fetch_listing(brand, 10)).total == 0
     assert (await server.fetch_listing(brand, 10)).total == 0
     assert f.fetched == [brand]  # second call served from the negative cache
+
+
+async def test_degraded_pages_are_reported(fake):
+    p1 = dict(listing(24, range(24), 1), degraded=True)
+    f = fake({URL: p1}, {})
+    r = await server.search_cars(_Ctx(), fuel="electric")
+    assert r["degraded"] is True and "degraded" in r["note"].lower()

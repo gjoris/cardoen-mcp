@@ -84,12 +84,8 @@ def list_url(make: str | None, fuel: str | None) -> str:
 
 
 def _parse_list(_final: str, html: str) -> dict[str, Any]:
-    count, vehicles = parse.parse_search_page(html)
-    return {
-        "count": count,
-        "vehicles": [parse.summarize(v) for v in vehicles],
-        "fetched_at": time.time(),
-    }
+    count, cars, degraded = parse.parse_search_page_any(html)
+    return {"count": count, "vehicles": cars, "fetched_at": time.time(), "degraded": degraded}
 
 
 def page_url(url: str, p: int) -> str:
@@ -108,6 +104,7 @@ class Scan:
     pages_fetched: int = 0
     consistent: bool = True  # all pages agreed on the stock count
     refetched: list[int] = field(default_factory=list)
+    degraded: bool = False  # some pages only had the JSON-LD fallback
 
 
 async def fetch_listing(url: str, max_pages: int, ctx: Context | None = None) -> Scan:
@@ -178,7 +175,8 @@ async def fetch_listing(url: str, max_pages: int, ctx: Context | None = None) ->
                 # Remember the canonical detail URL so get_car avoids a redirect.
                 f.cache_put(f"idx:{v['id']}", v["url"])
     total = reference() if results else 0
-    return Scan(unique, total, pages_for(total), len(results), consistent, refetched)
+    degraded = any(r.get("degraded") for r in results.values())
+    return Scan(unique, total, pages_for(total), len(results), consistent, refetched, degraded)
 
 
 def full_scan_estimate(url: str) -> tuple[int, int]:
@@ -232,7 +230,9 @@ def apply_filters(
             continue
         if model and _norm(model) not in _norm(v["model"]):
             continue
-        if fuel and v["fuel"] not in FUEL_IDS[fuel]:
+        # fuel None only happens in degraded mode, where the listing URL
+        # already selected the fuel.
+        if fuel and v["fuel"] is not None and v["fuel"] not in FUEL_IDS[fuel]:
             continue
         price = v["price_eur"]
         if price_min is not None and (price is None or price < price_min):
@@ -359,6 +359,11 @@ async def search_cars(
             f"Only {scan.pages_fetched} of {scan.pages_total} page(s) scanned; "
             "raise max_pages or narrow with make/fuel."
         )
+    elif scan.degraded:
+        note = (
+            "Degraded: cardoen.be page layout changed, only name, price and URL "
+            "are available; year and km filters drop these cars. Please report."
+        )
     elif not scan.consistent:
         note = (
             "Stock changed while paging; a car may be missing. Retry later."
@@ -371,6 +376,7 @@ async def search_cars(
         "complete": complete,
         "consistent": scan.consistent,
         "refetched_pages": scan.refetched,
+        "degraded": scan.degraded,
         "note": note,
         "matches": len(hits),
         "cars": hits,
