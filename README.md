@@ -12,7 +12,7 @@ Unofficial. Not affiliated with Cardoen or Aramis Group.
 | Tool | What it does |
 |------|--------------|
 | `search_cars` | Search the stock. Filters (applied **locally**): `make`, `model`, `fuel`, `price_min`/`price_max` (EUR incl. VAT), `year_min` (first registration), `km_max`, `include_sold`, `sort` (`price`, `km`, `year_desc`), `max_pages`. |
-| `get_car` | One car by id: battery capacity (kWh), battery state of health (SoH %), full equipment list, and flags `heat_pump`, `tow_hitch`, `camera_360`. |
+| `get_car` | One car by id: battery capacity (kWh), battery state of health (SoH %), full equipment list, and tri-state flags `heat_pump`, `tow_hitch`, `camera_360` (`true`/`false`/`null` = unknown) with the matching equipment line as evidence. |
 | `list_showrooms` | The showrooms with address, phone and coordinates. Pass `lat`/`lon` to sort by straight-line distance. |
 
 Cars are not tied to a showroom: Cardoen sells centrally ("delivery within
@@ -82,11 +82,14 @@ uv run python scripts/smoke.py --detail --showrooms  # live, over stdio
   (devalue format) under keys starting with `srp-search:` and
   `vdp-vehicle:`. A frontend change breaks parsing; the tools then return a
   clear error instead of wrong data. ([#1](https://github.com/gjoris/cardoen-mcp/issues/1))
-- **Equipment flags are keyword matches** (`warmtepomp`/`heat pump`,
-  `trekhaak`/`tow`, `360`/`surround view`) on Cardoen's Dutch equipment list.
-  That list is often incomplete (e.g. a Volvo EX30 or Hyundai IONIQ 5 with a
-  standard heat pump may not list it). `false` means "not listed", not
-  "absent". ([#2](https://github.com/gjoris/cardoen-mcp/issues/2))
+- **Equipment flags are keyword matches** on Cardoen's equipment list and
+  are tri-state: `true` = listed, `false` = explicitly excluded (e.g.
+  "zonder trekhaak"), `null` = not listed. `flag_evidence` shows the line
+  that matched. Cardoen uses a fixed generic vocabulary: tow hitches show up
+  (`trekhaak afneembaar`, `trekhaak inklapbaar`), but in a sample of 11
+  electric cars (Dec 2026) no heat pump or 360° camera was ever listed, not
+  even for models that have them as standard (e.g. BYD Sealion 7). Expect
+  `null` for those and check the manufacturer spec.
 - **Make names** are matched against the brand slugs in
   `sitemap-search.xml` (cached 7 days): `Mercedes` -> `mercedes-benz`,
   `VW` -> `volkswagen`, `Citroën` -> `citroen`. An unknown make returns no
