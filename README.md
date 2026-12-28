@@ -23,7 +23,7 @@ Cars are not tied to a showroom: Cardoen sells centrally ("delivery within
 Requires [uv](https://docs.astral.sh/uv/).
 
 ```bash
-git clone <this repo> cardoen-mcp
+git clone https://github.com/gjoris/cardoen-mcp.git
 cd cardoen-mcp
 uv sync
 claude mcp add --scope user cardoen -- uv run --directory "$PWD" cardoen-mcp
