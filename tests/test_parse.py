@@ -305,3 +305,11 @@ async def test_get_car_ignores_old_cache_format(monkeypatch, tmp_path):
     monkeypatch.setattr(f, "get_html", fake_get_html)
     d = await server.get_car("340593")
     assert d["flags"]["heat_pump"] is None and "flags_note" in d
+
+
+def test_reserved_excluded_by_default():
+    reserved = parse.summarize(dict(CAR, availability={"id": "reserved"}))
+    kw = dict(make=None, model=None, fuel=None, price_min=None, price_max=None, year_min=None, km_max=None)
+    assert apply_filters([reserved], **kw) == []
+    hit = apply_filters([reserved], include_reserved=True, **kw)
+    assert hit[0]["availability"] == "reserved"
