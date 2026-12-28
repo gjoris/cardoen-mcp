@@ -121,9 +121,13 @@ async def fetch_listing(url: str, max_pages: int, ctx: Context | None = None) ->
     If pages still disagree the scan is marked inconsistent.
     """
     f = fetcher()
+    if f.cache_get(f"404:{url}", LIST_TTL):
+        return Scan()
     try:
         first = await f.cached(url, LIST_TTL, _parse_list)
     except NotFound:
+        # Remember the miss so repeated searches don't spend 10 s on it.
+        f.cache_put(f"404:{url}", True)
         return Scan()
     n = min(pages_for(first["count"]), max_pages)
     results: dict[int, dict[str, Any]] = {1: first}

@@ -40,6 +40,7 @@ class FakeFetcher:
 
     def cache_put(self, key, data):
         self.store[key] = data
+        self.cache[key] = data
 
 
 @pytest.fixture
@@ -139,3 +140,11 @@ async def test_refetch_budget_caps_requests(fake):
     scan = await server.fetch_listing(URL, 10)
     assert len(f.fetched) == server.REFETCH_BUDGET
     assert not scan.consistent
+
+
+async def test_404_is_cached(fake):
+    brand = BASE + "mercedes-benz/offers/electric/"
+    f = fake({}, {})
+    assert (await server.fetch_listing(brand, 10)).total == 0
+    assert (await server.fetch_listing(brand, 10)).total == 0
+    assert f.fetched == [brand]  # second call served from the negative cache
