@@ -17,12 +17,24 @@ cardoen-mcp = "cardoen_mcp.server:main"
 dev = [
     "pytest>=8",
     "pytest-asyncio>=0.24",
+    "pytest-bdd>=9.0.1",
+    "pytest-cov>=7.1.0",
 ]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 
 [build-system]
 requires = ["uv_build>=0.9.5,<0.10.0"]
 build-backend = "uv_build"
+
+[tool.coverage.run]
+branch = true
+source = ["cardoen_mcp"]
+
+[tool.coverage.report]
+fail_under = 100
+show_missing = true
+skip_covered = true
