@@ -79,18 +79,18 @@ uv run python scripts/smoke.py --detail --showrooms  # live, over stdio
 - **Nuxt payload layout.** Data comes from the `__NUXT_DATA__` script
   (devalue format) under keys starting with `srp-search:` and
   `vdp-vehicle:`. A frontend change breaks parsing; the tools then return a
-  clear error instead of wrong data.
+  clear error instead of wrong data. ([#1](https://github.com/gjoris/cardoen-mcp/issues/1))
 - **Equipment flags are keyword matches** (`warmtepomp`/`heat pump`,
   `trekhaak`/`tow`, `360`/`surround view`) on Cardoen's Dutch equipment list.
   That list is often incomplete (e.g. a Volvo EX30 or Hyundai IONIQ 5 with a
   standard heat pump may not list it). `false` means "not listed", not
-  "absent".
+  "absent". ([#2](https://github.com/gjoris/cardoen-mcp/issues/2))
 - **Make slugs** are derived from the name (`Alfa Romeo` -> `alfa-romeo`). If
   Cardoen uses a different slug, the brand page 404s and the search returns
   no cars. With `fuel` given, the server falls back to the fuel listing and
-  filters the make locally.
+  filters the make locally. ([#3](https://github.com/gjoris/cardoen-mcp/issues/3))
 - **Paging while stock changes** can skip or repeat a car; results are
-  de-duplicated by id but a car may be missed until the cache expires.
+  de-duplicated by id but a car may be missed until the cache expires. ([#4](https://github.com/gjoris/cardoen-mcp/issues/4))
 - **Showroom list** is taken from the showroom links in the cardoen.be
   footer and the JSON-LD on each showroom page.
 
