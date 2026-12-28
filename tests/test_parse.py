@@ -149,3 +149,111 @@ def test_sold_excluded_by_default():
 
 def test_html_entities_unescaped():
     assert parse._s("Rue des Pipiers 34 (Blvd de l&#039;automobile)") == "Rue des Pipiers 34 (Blvd de l'automobile)"
+
+
+SITEMAP = """<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<url><loc>https://www.cardoen.be/en/search-car/</loc></url>
+<url><loc>https://www.cardoen.be/en/search-car/electric/</loc></url>
+<url><loc>https://www.cardoen.be/en/search-car/alfa-romeo/offers/</loc></url>
+<url><loc>https://www.cardoen.be/en/search-car/alfa-romeo/tonale/offers/</loc></url>
+<url><loc>https://www.cardoen.be/en/search-car/ds/offers/electric/</loc></url>
+<url><loc>https://www.cardoen.be/en/search-car/ds/offers/</loc></url>
+<url><loc>https://www.cardoen.be/en/search-car/mercedes-benz/offers/</loc></url>
+<url><loc>https://www.cardoen.be/en/search-car/citroen/offers/</loc></url>
+<url><loc>https://www.cardoen.be/en/search-car/volkswagen/offers/</loc></url>
+<url><loc>https://www.cardoen.be/en/search-car/volvo/offers/</loc></url>
+<url><loc>https://www.cardoen.be/nl/auto-kopen/volvo/offers/</loc></url>
+</urlset>"""
+
+
+def test_brand_slugs_from_sitemap():
+    assert parse.brand_slugs(SITEMAP) == [
+        "alfa-romeo", "citroen", "ds", "mercedes-benz", "volkswagen", "volvo"
+    ]
+
+
+def test_slugify_strips_accents():
+    assert parse.slugify("Citroën") == "citroen"
+    assert parse.slugify("Škoda") == "skoda"
+
+
+@pytest.mark.parametrize(
+    "given, expected",
+    [
+        ("volvo", "volvo"),
+        ("Volvo", "volvo"),
+        ("Citroën", "citroen"),
+        ("Mercedes", "mercedes-benz"),
+        ("mercedes benz", "mercedes-benz"),
+        ("Alfa", "alfa-romeo"),
+        ("DS Automobiles", "ds"),
+        ("VW", "volkswagen"),
+        ("vol", None),  # ambiguous prefix: volkswagen / volvo
+        ("tesla", None),  # not in stock
+        ("volvp", None),  # typo
+    ],
+)
+def test_resolve_make(given, expected):
+    slugs = parse.brand_slugs(SITEMAP)
+    assert parse.resolve_make(given, slugs) == expected
+
+
+def test_suggest_make():
+    slugs = parse.brand_slugs(SITEMAP)
+    assert parse.suggest_makes("volvp", slugs)[0] == "volvo"
+
+
+def test_make_filter_uses_slug():
+    benz = parse.summarize(dict(CAR, makerName="Mercedes-Benz"))
+    kw = dict(model=None, fuel=None, price_min=None, price_max=None, year_min=None, km_max=None)
+    assert len(apply_filters([benz], make="mercedes-benz", **kw)) == 1
+    assert apply_filters([benz], make="volvo", **kw) == []
+
+
+class _Ctx:
+    async def report_progress(self, *a, **k):
+        pass
+
+
+async def test_search_cars_resolves_make(monkeypatch):
+    from cardoen_mcp import server
+
+    async def fake_index():
+        return parse.brand_slugs(SITEMAP)
+
+    seen = []
+
+    async def fake_listing(url, max_pages, ctx=None):
+        seen.append(url)
+        return [parse.summarize(dict(CAR, makerName="Mercedes-Benz"))], 1, 1
+
+    monkeypatch.setattr(server, "brand_index", fake_index)
+    monkeypatch.setattr(server, "fetch_listing", fake_listing)
+
+    r = await server.search_cars(_Ctx(), make="Mercedes", fuel="electric")
+    assert seen == ["https://www.cardoen.be/en/search-car/mercedes-benz/offers/electric/"]
+    assert r["matches"] == 1
+
+    seen.clear()
+    r = await server.search_cars(_Ctx(), make="volvp")
+    assert seen == []  # nothing fetched for an unknown make
+    assert r["matches"] == 0 and "volvo" in r["note"] and "volvo" in r["makes_in_stock"]
+
+
+async def test_search_cars_falls_back_without_sitemap(monkeypatch):
+    from cardoen_mcp import server
+
+    async def no_index():
+        return None
+
+    seen = []
+
+    async def fake_listing(url, max_pages, ctx=None):
+        seen.append(url)
+        return [], 0, 0
+
+    monkeypatch.setattr(server, "brand_index", no_index)
+    monkeypatch.setattr(server, "fetch_listing", fake_listing)
+    await server.search_cars(_Ctx(), make="Citroën")
+    assert seen == ["https://www.cardoen.be/en/search-car/citroen/offers/"]

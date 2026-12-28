@@ -17,6 +17,8 @@ BASE = "https://www.cardoen.be"
 LIST_TTL = 3600  # 1 hour
 DETAIL_TTL = 86400  # 1 day
 SHOWROOM_TTL = 7 * 86400
+SITEMAP_TTL = 7 * 86400
+SITEMAP_URL = "https://www.cardoen.be/sitemap-search.xml"
 PAGE_SIZE = 24
 
 Fuel = Literal[
@@ -113,7 +115,22 @@ async def fetch_listing(
 
 
 def _norm(s: str | None) -> str:
-    return re.sub(r"[^a-z0-9]", "", (s or "").lower())
+    return parse.slugify(s).replace("-", "")
+
+
+async def brand_index() -> list[str] | None:
+    """Brand slugs Cardoen has in stock, from sitemap-search.xml (cached).
+
+    Returns None when the sitemap cannot be fetched or parsed, so callers can
+    fall back to guessing the slug.
+    """
+    try:
+        slugs = await fetcher().cached(
+            SITEMAP_URL, SITEMAP_TTL, lambda _u, xml: parse.brand_slugs(xml)
+        )
+    except FetchError:
+        return None
+    return slugs or None
 
 
 def apply_filters(
@@ -168,32 +185,55 @@ async def search_cars(
 ) -> dict[str, Any]:
     """Search the Cardoen stock. Filters are applied locally.
 
-    make: brand, e.g. "volvo", "hyundai", "alfa-romeo" (fetches only that
-    brand's listing). model: substring of the model name, e.g. "ex30",
+    make: brand, e.g. "volvo", "Citroën", "mercedes", "VW" (matched against
+    the brands in Cardoen's sitemap; fetches only that brand's listing; an
+    unknown make returns no cars plus suggestions). model: substring of the model name, e.g. "ex30",
     "ioniq 5". fuel: fetches only that fuel's listing. price in EUR incl. VAT;
     year_min = first-registration year. Cars already marked sold are skipped
-unless include_sold=true. max_pages caps how many 24-car pages
+    unless include_sold=true. max_pages caps how many 24-car pages
     are fetched (10 s each on a cold cache). Without make or fuel the whole
     stock (~35 pages) is needed, so give at least one of them.
     """
+    if not 1 <= max_pages <= 50:
+        raise ToolError("max_pages must be between 1 and 50")
     make_slug = parse.slugify(make) if make else None
     if make_slug and not _SLUG_RE.match(make_slug):
         raise ToolError(f"invalid make: {make!r}")
-    if not 1 <= max_pages <= 50:
-        raise ToolError("max_pages must be between 1 and 50")
+    if make:
+        slugs = await brand_index()
+        if slugs:
+            resolved = parse.resolve_make(make, slugs)
+            if resolved is None:
+                hint = parse.suggest_makes(make, slugs)
+                return {
+                    "source": SITEMAP_URL,
+                    "listing_total": 0,
+                    "listing_scanned": 0,
+                    "complete": True,
+                    "note": (
+                        f"Cardoen has no make matching {make!r} in stock."
+                        + (f" Did you mean: {', '.join(hint)}?" if hint else "")
+                    ),
+                    "makes_in_stock": slugs,
+                    "matches": 0,
+                    "cars": [],
+                }
+            make_slug = resolved
     url = list_url(make_slug, fuel)
+    note = None
     try:
         vehicles, total, fetched = await fetch_listing(url, max_pages, ctx)
         if total == 0 and make_slug and fuel:
             # Unknown brand slug (404): fall back to the fuel listing and
             # filter the make locally.
             url = list_url(None, fuel)
+            note = f"No {fuel} listing for {make_slug}; searched the {fuel} listing instead."
             vehicles, total, fetched = await fetch_listing(url, max_pages, ctx)
     except (FetchError, parse.ParseError) as e:
         raise ToolError(str(e)) from e
     hits = apply_filters(
         vehicles,
-        make=make,
+        make=make_slug,
         model=model,
         fuel=fuel,
         price_min=price_min,
@@ -213,7 +253,7 @@ unless include_sold=true. max_pages caps how many 24-car pages
         "listing_total": total,
         "listing_scanned": len(vehicles),
         "complete": complete,
-        "note": None if complete else (
+        "note": note if complete else (
             f"Only {fetched} page(s) scanned; raise max_pages or narrow with make/fuel."
         ),
         "matches": len(hits),

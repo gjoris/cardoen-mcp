@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import html as _html
 import json
+import difflib
 import re
+import unicodedata
 from typing import Any
 
 _NUXT_RE = re.compile(
@@ -197,9 +199,51 @@ def _get(d: Any, *path: str) -> Any:
 
 
 def slugify(s: str | None) -> str:
-    s = (s or "").lower()
-    s = re.sub(r"[^a-z0-9]+", "-", s).strip("-")
+    s = unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode()
+    s = re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
     return s or "-"
+
+
+_BRAND_LOC_RE = re.compile(
+    r"<loc>\s*https://www\.cardoen\.be/en/search-car/([a-z0-9-]+)/offers/\s*</loc>"
+)
+
+# Common short names that are not a prefix of the official slug.
+MAKE_ALIASES = {"vw": "volkswagen", "merc": "mercedes-benz", "benz": "mercedes-benz"}
+
+
+def brand_slugs(sitemap_xml: str) -> list[str]:
+    """Brand slugs from sitemap-search.xml (``/en/search-car/<brand>/offers/``)."""
+    return sorted(set(_BRAND_LOC_RE.findall(sitemap_xml)))
+
+
+def resolve_make(make: str, slugs: list[str]) -> str | None:
+    """Map user input to a Cardoen brand slug, or None if unknown/ambiguous."""
+    want = slugify(make)
+    if want in slugs:
+        return want
+    alias = MAKE_ALIASES.get(want)
+    if alias in slugs:
+        return alias
+    flat = want.replace("-", "")
+    same = [s for s in slugs if s.replace("-", "") == flat]
+    if len(same) == 1:
+        return same[0]
+    # "mercedes" -> "mercedes-benz", "alfa" -> "alfa-romeo" (whole words only)
+    longer = [s for s in slugs if s.startswith(want + "-")]
+    if len(longer) == 1:
+        return longer[0]
+    # "ds-automobiles" -> "ds"
+    shorter = [s for s in slugs if want.startswith(s + "-")]
+    if len(shorter) == 1:
+        return shorter[0]
+    return None
+
+
+def suggest_makes(make: str, slugs: list[str], n: int = 3) -> list[str]:
+    want = slugify(make)
+    close = difflib.get_close_matches(want, slugs, n=n, cutoff=0.6)
+    return close or [s for s in slugs if s.startswith(want[:3])][:n]
 
 
 def detail_url(v: dict[str, Any]) -> str:
