@@ -16,6 +16,8 @@ from .fetch import Fetcher, FetchError, NotFound
 BASE = "https://www.cardoen.be"
 LIST_TTL = 3600  # 1 hour
 DETAIL_TTL = 86400  # 1 day
+# Bump the version when the shape of get_car output changes.
+DETAIL_KEY = "detail:v2:"
 SHOWROOM_TTL = 7 * 86400
 SITEMAP_TTL = 7 * 86400
 SITEMAP_URL = "https://www.cardoen.be/sitemap-search.xml"
@@ -267,7 +269,9 @@ async def get_car(car_id: str) -> dict[str, Any]:
     complete equipment list and flags for heat pump, tow hitch and 360° camera.
 
     car_id is the numeric id from search_cars (also the last URL segment).
-    Flags are keyword matches on the equipment list: false means "not listed".
+    Flags are tri-state keyword matches on the equipment list: true = listed,
+    false = explicitly excluded, null = not listed (unknown; Cardoen rarely
+    lists heat pumps or 360° cameras). flag_evidence shows the matching line.
     """
     if not re.fullmatch(r"\d{1,10}", car_id.strip()):
         raise ToolError("car_id must be numeric, e.g. '340593'")
@@ -284,11 +288,11 @@ async def get_car(car_id: str) -> dict[str, Any]:
         return parse.detail(parse.parse_detail_page(html))
 
     try:
-        data = f.cache_get(f"detail:{car_id}", DETAIL_TTL)
+        data = f.cache_get(f"{DETAIL_KEY}{car_id}", DETAIL_TTL)
         if data is None:
             final, html = await f.get_html(url)
             data = _p(final, html)
-            f.cache_put(f"detail:{car_id}", data)
+            f.cache_put(f"{DETAIL_KEY}{car_id}", data)
     except NotFound as e:
         raise ToolError(f"car {car_id} not found (sold or removed)") from e
     except (FetchError, parse.ParseError) as e:

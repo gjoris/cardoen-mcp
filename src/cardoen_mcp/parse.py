@@ -283,17 +283,53 @@ def summarize(v: dict[str, Any]) -> dict[str, Any]:
 
 
 _FLAG_PATTERNS = {
-    "heat_pump": re.compile(r"warmtepomp|heat ?pump|pompe à chaleur", re.I),
-    "tow_hitch": re.compile(r"trekhaak|tow ?(bar|hitch)|attelage", re.I),
-    "camera_360": re.compile(r"360|surround ?view|bird.?s.?eye|area view", re.I),
+    "heat_pump": re.compile(r"warmtepomp|heat\s*pump|pompe\s+[àa]\s+chaleur", re.I),
+    "tow_hitch": re.compile(r"trekhaak|tow\s*(bar|hitch)|towing\s+hook|attelage", re.I),
+    # Not a bare "360": that also matches torque ("360 Nm") and similar.
+    "camera_360": re.compile(
+        r"360\s*°?\s*(graden\s*)?(camera|cam\b|view|zicht)"
+        r"|camera\s*360|surround\s*view|area\s*view|bird.?s.?eye|top\s*view"
+        r"|rondomzicht|omgevingscamera|vue\s+360",
+        re.I,
+    ),
 }
+_NEGATION = re.compile(r"\b(zonder|geen|no|without|sans|pas\s+de)\s+$", re.I)
 
 
-def equipment_flags(equipment: list[str]) -> dict[str, bool]:
-    """Keyword flags. False means "not listed", not "certainly absent"."""
-    return {
-        name: any(rx.search(e) for e in equipment) for name, rx in _FLAG_PATTERNS.items()
-    }
+def equipment_flags(
+    equipment: list[str],
+) -> tuple[dict[str, bool | None], dict[str, str | None]]:
+    """Tri-state flags plus the equipment line that decided each one.
+
+    True: listed. False: explicitly negated ("zonder trekhaak"). None: not
+    mentioned. Cardoen's equipment lists are incomplete (heat pumps and 360°
+    cameras are almost never listed), so None must be read as "unknown".
+    """
+    flags: dict[str, bool | None] = {}
+    evidence: dict[str, str | None] = {}
+    for name, rx in _FLAG_PATTERNS.items():
+        value: bool | None = None
+        source: str | None = None
+        for item in equipment:
+            m = rx.search(item)
+            if not m:
+                continue
+            if _NEGATION.search(item[: m.start()]):
+                if value is None:
+                    value, source = False, item
+                continue
+            value, source = True, item
+            break
+        flags[name] = value
+        evidence[name] = source
+    return flags, evidence
+
+
+FLAGS_NOTE = (
+    "Flags: true = listed, false = explicitly excluded, null = not listed "
+    "(unknown). Cardoen's equipment lists rarely mention heat pumps or 360° "
+    "cameras, so check the manufacturer spec for null values."
+)
 
 
 def detail(v: dict[str, Any]) -> dict[str, Any]:
@@ -317,6 +353,7 @@ def detail(v: dict[str, Any]) -> dict[str, Any]:
     names_for_flags = names + [
         _s(h.get("label")) or "" for h in (v.get("highlights") or []) if isinstance(h, dict)
     ]
+    flags, evidence = equipment_flags(names_for_flags)
     out.update(
         {
             "battery_kwh": _get(v, "electricBatteryCapacity", "kwh"),
@@ -329,7 +366,9 @@ def detail(v: dict[str, Any]) -> dict[str, Any]:
             "manufacturer_color": _s(v.get("manufacturerColor")),
             "previous_owners": v.get("numberOfPreviousOwners"),
             "carpass_url": _s(_get(v, "belgianData", "carpassUrl")),
-            "flags": equipment_flags(names_for_flags),
+            "flags": flags,
+            "flag_evidence": evidence,
+            "flags_note": FLAGS_NOTE,
             "equipment": equipment,
             "photos": [
                 _s(m.get("url"))

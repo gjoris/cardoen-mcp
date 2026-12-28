@@ -82,7 +82,12 @@ def test_detail_page_flags_and_battery():
     )
     d = parse.detail(parse.parse_detail_page(page({"vdp-vehicle:nl:offer:340593:": {"vehicle": car}})))
     assert d["battery_kwh"] == 69 and d["battery_soh_percent"] == 97
-    assert d["flags"] == {"heat_pump": True, "tow_hitch": True, "camera_360": False}
+    assert d["flags"] == {"heat_pump": True, "tow_hitch": True, "camera_360": None}
+    assert d["flag_evidence"] == {
+        "heat_pump": "Warmtepomp",
+        "tow_hitch": "trekhaak afneembaar",
+        "camera_360": None,
+    }
     assert len(d["equipment"]) == 3
 
 
@@ -257,3 +262,46 @@ async def test_search_cars_falls_back_without_sitemap(monkeypatch):
     monkeypatch.setattr(server, "fetch_listing", fake_listing)
     await server.search_cars(_Ctx(), make="Citroën")
     assert seen == ["https://www.cardoen.be/en/search-car/citroen/offers/"]
+
+
+@pytest.mark.parametrize(
+    "items, expected",
+    [
+        ([], {"heat_pump": None, "tow_hitch": None, "camera_360": None}),
+        (["trekhaak inklapbaar"], {"heat_pump": None, "tow_hitch": True, "camera_360": None}),
+        (["zonder trekhaak"], {"heat_pump": None, "tow_hitch": False, "camera_360": None}),
+        (["geen warmtepomp"], {"heat_pump": False, "tow_hitch": None, "camera_360": None}),
+        (["Heat pump"], {"heat_pump": True, "tow_hitch": None, "camera_360": None}),
+        (["360° camera"], {"heat_pump": None, "tow_hitch": None, "camera_360": True}),
+        (["camera 360 graden"], {"heat_pump": None, "tow_hitch": None, "camera_360": True}),
+        (["Surround View"], {"heat_pump": None, "tow_hitch": None, "camera_360": True}),
+        (["rondomzicht camera"], {"heat_pump": None, "tow_hitch": None, "camera_360": True}),
+        # A bare "360" is not a camera.
+        (["koppel 360 Nm", "velgen 19 inch"], {"heat_pump": None, "tow_hitch": None, "camera_360": None}),
+        (["achteruitrijcamera"], {"heat_pump": None, "tow_hitch": None, "camera_360": None}),
+    ],
+)
+def test_equipment_flags_tri_state(items, expected):
+    flags, _evidence = parse.equipment_flags(items)
+    assert flags == expected
+
+
+def test_positive_mention_wins_over_negation():
+    flags, evidence = parse.equipment_flags(["zonder trekhaak", "trekhaak afneembaar"])
+    assert flags["tow_hitch"] is True and evidence["tow_hitch"] == "trekhaak afneembaar"
+
+
+async def test_get_car_ignores_old_cache_format(monkeypatch, tmp_path):
+    from cardoen_mcp import server
+
+    monkeypatch.setenv("CARDOEN_MCP_CACHE_DIR", str(tmp_path))
+    f = server.fetcher()
+    f.cache_put("detail:340593", {"flags": {"heat_pump": False}})  # v1 entry
+    html = page({"vdp-vehicle:nl:offer:340593:": {"vehicle": CAR}})
+
+    async def fake_get_html(url, max_redirects=2):
+        return url, html
+
+    monkeypatch.setattr(f, "get_html", fake_get_html)
+    d = await server.get_car("340593")
+    assert d["flags"]["heat_pump"] is None and "flags_note" in d
