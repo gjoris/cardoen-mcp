@@ -159,10 +159,17 @@ class Fetcher:
             raise FetchError(f"too many redirects for {url}")
 
     async def cached(
-        self, url: str, ttl: float, parse: Callable[[str, str], Any]
+        self,
+        url: str,
+        ttl: float,
+        parse: Callable[[str, str], Any],
+        force: bool = False,
     ) -> Any:
-        """Return parse(final_url, html) from cache or by fetching."""
-        hit = self.cache_get(url, ttl)
+        """Return parse(final_url, html) from cache or by fetching.
+
+        force=True skips the cache read (the result is still stored).
+        """
+        hit = None if force else self.cache_get(url, ttl)
         if hit is not None:
             return hit
         final_url, html = await self.get_html(url)
