@@ -86,8 +86,12 @@ uv run python scripts/smoke.py --detail --showrooms  # live, over stdio
 
 - **Nuxt payload layout.** Data comes from the `__NUXT_DATA__` script
   (devalue format) under keys starting with `srp-search:` and
-  `vdp-vehicle:`. A frontend change breaks parsing; the tools then return a
-  clear error instead of wrong data. ([#1](https://github.com/gjoris/cardoen-mcp/issues/1))
+  `vdp-vehicle:`. If that breaks on a listing page, the server falls back to
+  the page's JSON-LD (name, price and URL only) and answers with
+  `degraded: true`; year and km filters then drop those cars. Detail pages
+  have no fallback and return a clear error. A weekly GitHub Actions job
+  (`.github/workflows/smoke.yml`) runs `scripts/smoke.py` against the live
+  site and fails when parsing is degraded or empty.
 - **Equipment flags are keyword matches** on Cardoen's equipment list and
   are tri-state: `true` = listed, `false` = explicitly excluded (e.g.
   "zonder trekhaak"), `null` = not listed. `flag_evidence` shows the line
