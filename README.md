@@ -11,7 +11,7 @@ Unofficial. Not affiliated with Cardoen or Aramis Group.
 
 | Tool | What it does |
 |------|--------------|
-| `search_cars` | Search the stock. Filters (applied **locally**): `make`, `model`, `fuel`, `price_min`/`price_max` (EUR incl. VAT), `year_min` (first registration), `km_max`, `include_sold`, `sort` (`price`, `km`, `year_desc`), `max_pages`. |
+| `search_cars` | Search the stock. Filters (applied **locally**): `make`, `model`, `fuel`, `price_min`/`price_max` (EUR incl. VAT), `year_min` (first registration), `km_max`, `include_sold`, `sort` (`price`, `km`, `year_desc`), `max_pages`, `allow_full_scan`. |
 | `get_car` | One car by id: battery capacity (kWh), battery state of health (SoH %), full equipment list, and tri-state flags `heat_pump`, `tow_hitch`, `camera_360` (`true`/`false`/`null` = unknown) with the matching equipment line as evidence. |
 | `list_showrooms` | The showrooms with address, phone and coordinates. Pass `lat`/`lon` to sort by straight-line distance. |
 
@@ -57,9 +57,15 @@ This server therefore:
   `CARDOEN_MCP_CACHE_DIR`).
 
 Consequence: a cold search costs ~10 s per 24 cars. All electric cars
-(~4 pages) take ~30 s; the whole stock (~35 pages) takes ~6 min, which is why
-`max_pages` defaults to 10 and the response reports `complete: false` when
-truncated. Pass `make` and/or `fuel` to keep searches fast.
+(~4 pages) take ~30 s; the whole stock (~35 pages) takes ~6 min. Therefore:
+
+- with `make` and/or `fuel`, at most `max_pages` (default 10) pages are read
+  and `complete: false` reports truncation;
+- without both, the server first estimates the time from what is cached. If
+  that is over a minute it returns the estimate (`estimated_seconds`) without
+  fetching anything, unless you pass `allow_full_scan: true`;
+- pages are cached one by one, so a scan that the client times out on
+  resumes where it stopped on the next call.
 
 ## Security
 
@@ -98,8 +104,14 @@ uv run python scripts/smoke.py --detail --showrooms  # live, over stdio
   stock for the given `fuel` (brand page 404) falls back to the fuel listing,
   and the response says so. A stale sitemap can briefly hide a brand that
   just came into stock.
-- **Paging while stock changes** can skip or repeat a car; results are
-  de-duplicated by id but a car may be missed until the cache expires. ([#4](https://github.com/gjoris/cardoen-mcp/issues/4))
+- **Paging while stock changes** can skip or repeat a car at a page
+  boundary. Every page reports the stock count; when pages disagree (stock
+  changed mid-scan, or cached pages of different ages), the pages that differ
+  from the freshest one are fetched again once. If they still disagree, the
+  response has `consistent: false`. Results are de-duplicated by id.
+- **Long tool calls:** a full scan takes minutes. The server sends progress
+  notifications, but a client with a short tool timeout may still give up;
+  just call again, the cached pages are reused.
 - **Showroom list** is taken from the showroom links in the cardoen.be
   footer and the JSON-LD on each showroom page.
 
