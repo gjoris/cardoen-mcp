@@ -127,6 +127,71 @@ def parse_search_page(html: str) -> tuple[int, list[dict[str, Any]]]:
     raise ParseError("no srp-search result in page")
 
 
+_CAR_URL_RE = re.compile(
+    r"^https://www\.cardoen\.be/[a-z]{2}/auto/([a-z0-9-]+)/([a-z0-9-]+)/([a-z0-9-]+)/(\d+)"
+)
+_PAGE_LINK_RE = re.compile(r'href="[^"]*[?&]page=(\d{1,3})"')
+
+
+def _jsonld_cars(html: str) -> list[dict[str, Any]]:
+    """Minimal car summaries from the search page's ItemList JSON-LD."""
+    cars = []
+    for block in jsonld_blocks(html):
+        if not isinstance(block, dict) or block.get("@type") != "ItemList":
+            continue
+        for el in block.get("itemListElement") or []:
+            item = el.get("item") if isinstance(el, dict) else None
+            if not isinstance(item, dict):
+                continue
+            m = _CAR_URL_RE.match(str(item.get("url") or ""))
+            if not m:
+                continue
+            make, model, slug, car_id = m.groups()
+            price = _get(item, "offers", "price")
+            cars.append(
+                {
+                    "id": car_id,
+                    "make": make,
+                    "model": model,
+                    "version": _s(item.get("name")),
+                    "fuel": None,
+                    "body": None,
+                    "transmission": None,
+                    "offer_type": None,
+                    "availability": None,
+                    "price_eur": price if isinstance(price, (int, float)) else None,
+                    "mileage_km": None,
+                    "first_registration": None,
+                    "year": None,
+                    "power_kw": None,
+                    "range_wltp_km": None,
+                    "color": None,
+                    "delivery_days": None,
+                    "promotions": [],
+                    "url": f"https://www.cardoen.be/nl/auto/{make}/{model}/{slug}/{car_id}",
+                }
+            )
+    return cars
+
+
+def parse_search_page_any(html: str) -> tuple[int, list[dict[str, Any]], bool]:
+    """(count, car summaries, degraded) from a search page.
+
+    Prefers the full Nuxt payload. If that is missing or changed, falls back
+    to the JSON-LD ItemList (name, price and URL only); the total count is
+    then estimated from the highest ``?page=N`` link and degraded is True.
+    """
+    try:
+        count, vehicles = parse_search_page(html)
+        return count, [summarize(v) for v in vehicles], False
+    except ParseError:
+        cars = _jsonld_cars(html)
+        if not cars:
+            raise
+    pages = max([int(n) for n in _PAGE_LINK_RE.findall(html)] or [1])
+    return pages * 24, cars, True
+
+
 def parse_detail_page(html: str) -> dict[str, Any]:
     data = nuxt_data(html)
     for key, val in data.items():

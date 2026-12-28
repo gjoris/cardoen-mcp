@@ -313,3 +313,52 @@ def test_reserved_excluded_by_default():
     assert apply_filters([reserved], **kw) == []
     hit = apply_filters([reserved], include_reserved=True, **kw)
     assert hit[0]["availability"] == "reserved"
+
+
+ITEM_LIST = {
+    "@type": "ItemList",
+    "numberOfItems": 2,
+    "itemListElement": [
+        {"@type": "ListItem", "position": 1, "item": {
+            "@type": ["Car", "Product"],
+            "name": "Volvo EX30 69 kwh rwd single motor extended range plus 272 AT",
+            "url": "https://www.cardoen.be/en/auto/volvo/ex30/69-kwh-rwd-single-motor-extended-range-plus-272-at/340593?vehicleId=340593",
+            "offers": {"@type": "Offer", "price": 31999, "priceCurrency": "EUR"},
+        }},
+        {"@type": "ListItem", "position": 2, "item": {"name": "broken"}},
+    ],
+}
+
+
+def jsonld_page(extra_links=""):
+    return (
+        f'<script id="srp-item-list-jsonld" type="application/ld+json">{json.dumps(ITEM_LIST)}</script>'
+        f'<a href="/en/search-car/electric/?page=2">2</a><a href="/en/search-car/electric/?page=4">4</a>{extra_links}'
+    )
+
+
+def test_jsonld_fallback_for_search_page():
+    count, cars, degraded = parse.parse_search_page_any(jsonld_page())
+    assert degraded is True
+    assert count == 4 * 24  # estimated from the highest page link
+    assert len(cars) == 1
+    c = cars[0]
+    assert (c["id"], c["make"], c["model"], c["price_eur"]) == ("340593", "volvo", "ex30", 31999)
+    assert c["year"] is None and c["url"].endswith("/340593")
+
+
+def test_nuxt_preferred_over_jsonld():
+    html = page({"srp-search:/x": {"result": {"count": 1, "vehicles": [CAR]}}}, extra=jsonld_page())
+    count, cars, degraded = parse.parse_search_page_any(html)
+    assert (count, degraded, cars[0]["make"]) == (1, False, "Volvo")
+
+
+def test_no_data_at_all_raises():
+    with pytest.raises(parse.ParseError):
+        parse.parse_search_page_any("<html>nothing</html>")
+
+
+def test_unknown_fuel_is_kept_because_listing_is_per_fuel():
+    _count, cars, _ = parse.parse_search_page_any(jsonld_page())
+    kw = dict(make=None, model=None, price_min=None, price_max=35000, year_min=None, km_max=None)
+    assert len(apply_filters(cars, fuel="electric", include_reserved=True, **kw)) == 1
