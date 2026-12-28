@@ -1,0 +1,297 @@
+"""Parsers for cardoen.be pages.
+
+Everything downloaded is treated as untrusted data: it is only ever decoded
+with ``json.loads`` and walked as plain data. Nothing is evaluated.
+"""
+
+from __future__ import annotations
+
+import html as _html
+import json
+import re
+from typing import Any
+
+_NUXT_RE = re.compile(
+    r'<script[^>]*\bid="__NUXT_DATA__"[^>]*>(.*?)</script>', re.S
+)
+_JSONLD_RE = re.compile(
+    r'<script[^>]*type="application/ld\+json"[^>]*>(.*?)</script>', re.S
+)
+_SHOWROOM_LINK_RE = re.compile(
+    r'https://showrooms\.cardoen\.be/cardoen/nl/branch/[a-z0-9/-]+/\d+'
+)
+
+# Wrapper types used by Nuxt's payload serialiser (devalue). They wrap a
+# single value and carry no information we need.
+_WRAPPERS = {
+    "ShallowReactive",
+    "Reactive",
+    "Ref",
+    "ShallowRef",
+    "EmptyRef",
+    "EmptyShallowRef",
+    "NuxtError",
+}
+
+
+class ParseError(ValueError):
+    """The page did not have the structure we expect."""
+
+
+def decode_devalue(payload: list[Any]) -> Any:
+    """Decode a devalue-serialised payload (flat array with index refs).
+
+    Only JSON values are produced; unknown tagged types are returned as their
+    raw tag list so they can never trigger anything.
+    """
+    if not isinstance(payload, list) or not payload:
+        raise ParseError("empty or invalid Nuxt payload")
+    memo: dict[int, Any] = {}
+
+    def hydrate(i: Any) -> Any:
+        if not isinstance(i, int) or isinstance(i, bool):
+            return None
+        if i < 0:  # devalue uses negative ints for undefined/NaN/etc.
+            return None
+        if i >= len(payload):
+            raise ParseError(f"payload reference {i} out of range")
+        if i in memo:
+            return memo[i]
+        v = payload[i]
+        if isinstance(v, list):
+            if v and isinstance(v[0], str):
+                tag = v[0]
+                if tag in _WRAPPERS:
+                    r = hydrate(v[1]) if len(v) > 1 else None
+                    memo[i] = r
+                    return r
+                if tag == "Date":
+                    memo[i] = v[1] if len(v) > 1 else None
+                    return memo[i]
+                if tag == "Set":
+                    r = []
+                    memo[i] = r
+                    r.extend(hydrate(x) for x in v[1:])
+                    return r
+                if tag == "Map":
+                    m: dict[str, Any] = {}
+                    memo[i] = m
+                    for k in range(1, len(v) - 1, 2):
+                        m[str(hydrate(v[k]))] = hydrate(v[k + 1])
+                    return m
+                if tag in ("BigInt", "RegExp", "null"):
+                    memo[i] = None
+                    return None
+            arr: list[Any] = []
+            memo[i] = arr
+            arr.extend(hydrate(x) for x in v)
+            return arr
+        if isinstance(v, dict):
+            obj: dict[str, Any] = {}
+            memo[i] = obj
+            for k, x in v.items():
+                obj[k] = hydrate(x)
+            return obj
+        memo[i] = v
+        return v
+
+    return hydrate(0)
+
+
+def nuxt_data(html: str) -> dict[str, Any]:
+    m = _NUXT_RE.search(html)
+    if not m:
+        raise ParseError("no __NUXT_DATA__ script found")
+    try:
+        raw = json.loads(m.group(1))
+    except json.JSONDecodeError as e:
+        raise ParseError(f"invalid __NUXT_DATA__ JSON: {e}") from e
+    root = decode_devalue(raw)
+    if not isinstance(root, dict) or not isinstance(root.get("data"), dict):
+        raise ParseError("Nuxt payload has no data object")
+    return root["data"]
+
+
+def parse_search_page(html: str) -> tuple[int, list[dict[str, Any]]]:
+    """Return (total count, vehicles on this page) from a search-car page."""
+    data = nuxt_data(html)
+    for key, val in data.items():
+        if key.startswith("srp-search:") and isinstance(val, dict):
+            result = val.get("result")
+            if isinstance(result, dict) and isinstance(result.get("vehicles"), list):
+                count = result.get("count")
+                vehicles = [v for v in result["vehicles"] if isinstance(v, dict)]
+                return (count if isinstance(count, int) else len(vehicles)), vehicles
+    raise ParseError("no srp-search result in page")
+
+
+def parse_detail_page(html: str) -> dict[str, Any]:
+    data = nuxt_data(html)
+    for key, val in data.items():
+        if key.startswith("vdp-vehicle:") and isinstance(val, dict):
+            v = val.get("vehicle")
+            if isinstance(v, dict):
+                return v
+    raise ParseError("no vdp-vehicle in page (car sold or removed?)")
+
+
+def showroom_links(html: str) -> list[str]:
+    return sorted(set(_SHOWROOM_LINK_RE.findall(html)))
+
+
+def jsonld_blocks(html: str) -> list[Any]:
+    out = []
+    for m in _JSONLD_RE.finditer(html):
+        try:
+            out.append(json.loads(m.group(1)))
+        except json.JSONDecodeError:
+            continue
+    return out
+
+
+def parse_showroom_page(html: str, url: str) -> dict[str, Any] | None:
+    """Extract the LocalBusiness block whose @id is this page."""
+    for block in jsonld_blocks(html):
+        candidates = block.get("@graph", [block]) if isinstance(block, dict) else []
+        for c in candidates:
+            if not isinstance(c, dict) or c.get("@type") != "LocalBusiness":
+                continue
+            if c.get("@id") not in (url, None) and c.get("url") != url:
+                continue
+            addr = c.get("address") or {}
+            geo = c.get("geo") or {}
+            return {
+                "name": _s(c.get("name")),
+                "street": _s(addr.get("streetAddress")),
+                "postal_code": _s(addr.get("postalCode")),
+                "city": _s(addr.get("addressLocality")),
+                "country": _s(addr.get("addressCountry")),
+                "lat": _f(geo.get("latitude")),
+                "lon": _f(geo.get("longitude")),
+                "phone": _s(c.get("telephone")),
+                "url": url,
+            }
+    return None
+
+
+def _s(v: Any, limit: int = 300) -> str | None:
+    if v is None:
+        return None
+    s = _html.unescape(str(v)).strip()
+    return s[:limit] or None
+
+
+def _f(v: Any) -> float | None:
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _get(d: Any, *path: str) -> Any:
+    for p in path:
+        if not isinstance(d, dict):
+            return None
+        d = d.get(p)
+    return d
+
+
+def slugify(s: str | None) -> str:
+    s = (s or "").lower()
+    s = re.sub(r"[^a-z0-9]+", "-", s).strip("-")
+    return s or "-"
+
+
+def detail_url(v: dict[str, Any]) -> str:
+    return (
+        "https://www.cardoen.be/nl/auto/"
+        f"{slugify(v.get('makerName'))}/{slugify(v.get('modelName'))}/"
+        f"{slugify(v.get('engineName'))}/{v.get('id')}"
+    )
+
+
+def summarize(v: dict[str, Any]) -> dict[str, Any]:
+    """Compact, stable view of a vehicle record from a list or detail page."""
+    reg = _s(v.get("firstRegistrationDate"))
+    return {
+        "id": _s(v.get("id")),
+        "make": _s(v.get("makerName")),
+        "model": _s(v.get("modelName")),
+        "version": _s(v.get("engineName")),
+        "fuel": _s(_get(v, "energyType", "id")),
+        "body": _s(_get(v, "body", "id")),
+        "transmission": _s(_get(v, "transmission", "id")),
+        "offer_type": _s(_get(v, "offerType", "id")),
+        "availability": _s(_get(v, "availability", "id")),
+        "price_eur": _get(v, "sellingPriceWithTaxes", "eur"),
+        "mileage_km": _get(v, "mileage", "km"),
+        "first_registration": reg,
+        "year": int(reg[:4]) if reg and reg[:4].isdigit() else None,
+        "power_kw": _get(v, "mainEnginePower", "kw"),
+        "range_wltp_km": _get(v, "electricRange", "wltp", "km"),
+        "color": _s(_get(v, "color", "id")),
+        "delivery_days": _get(v, "shortestDeliveryTime", "days"),
+        "promotions": [
+            _s(p.get("label")) for p in (v.get("promotions") or []) if isinstance(p, dict)
+        ],
+        "url": detail_url(v),
+    }
+
+
+_FLAG_PATTERNS = {
+    "heat_pump": re.compile(r"warmtepomp|heat ?pump|pompe à chaleur", re.I),
+    "tow_hitch": re.compile(r"trekhaak|tow ?(bar|hitch)|attelage", re.I),
+    "camera_360": re.compile(r"360|surround ?view|bird.?s.?eye|area view", re.I),
+}
+
+
+def equipment_flags(equipment: list[str]) -> dict[str, bool]:
+    """Keyword flags. False means "not listed", not "certainly absent"."""
+    return {
+        name: any(rx.search(e) for e in equipment) for name, rx in _FLAG_PATTERNS.items()
+    }
+
+
+def detail(v: dict[str, Any]) -> dict[str, Any]:
+    out = summarize(v)
+    equipment = []
+    for e in v.get("equipments") or []:
+        if not isinstance(e, dict):
+            continue
+        desc = _s(e.get("manufacturerDescription")) or _s(e.get("genericDescription"))
+        if not desc:
+            continue
+        equipment.append(
+            {
+                "name": desc,
+                "category": _s(_get(e, "category", "id")),
+                "type": _s(_get(e, "type", "id")),  # standard | option
+            }
+        )
+    names = [e["name"] for e in equipment]
+    # 360° camera is also signalled by highlights in some listings.
+    names_for_flags = names + [
+        _s(h.get("label")) or "" for h in (v.get("highlights") or []) if isinstance(h, dict)
+    ]
+    out.update(
+        {
+            "battery_kwh": _get(v, "electricBatteryCapacity", "kwh"),
+            "battery_soh_percent": _get(v, "electricBatteryStateOfHealth", "percent"),
+            "quick_charge_min": _get(v, "electricBatteryQuickChargeTime", "min"),
+            "doors": v.get("doors"),
+            "seats": v.get("seats"),
+            "weight_kg": _get(v, "weight", "kg"),
+            "euronorm": _s(v.get("euronorm")),
+            "manufacturer_color": _s(v.get("manufacturerColor")),
+            "previous_owners": v.get("numberOfPreviousOwners"),
+            "carpass_url": _s(_get(v, "belgianData", "carpassUrl")),
+            "flags": equipment_flags(names_for_flags),
+            "equipment": equipment,
+            "photos": [
+                _s(m.get("url"))
+                for m in (v.get("media") or [])
+                if isinstance(m, dict) and m.get("type") == "photo"
+            ][:10],
+        }
+    )
+    return out
